@@ -56,9 +56,22 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    required_origins = [
+        "https://krikbuzz-zeta-dun.vercel.app",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+    allowed_origins = list(
+        dict.fromkeys(
+            origin.rstrip("/")
+            for origin in [*settings.cors_origins, *required_origins]
+            if origin and origin != "*"
+        )
+    )
+
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
