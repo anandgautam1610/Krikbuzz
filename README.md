@@ -17,32 +17,45 @@ A real-time, mobile-first cricket match centre featuring sequenced WebSocket bal
 - **Live Frontend (Vercel):** [https://krikbuzz-zeta-dun.vercel.app](https://krikbuzz-zeta-dun.vercel.app)
 - **Backend Health Check (Render):** [https://krikbuzz-backend-w86p.onrender.com/api/health](https://krikbuzz-backend-w86p.onrender.com/api/health)
 - **GitHub Repository:** [https://github.com/anandgautam1610/Krikbuzz](https://github.com/anandgautam1610/Krikbuzz)
+- **Architecture & Trade-Offs:** [ARCHITECTURE.md](./ARCHITECTURE.md)
 
-> **Note:** The backend runs on Render's free tier and may take **~30–50 seconds** to cold-start on the first request after a period of inactivity. Once awake, the always-live simulator streams deliveries automatically over WebSocket.
+> **Note:** The backend runs on Render's free tier and may take **~30–50 seconds** to wake up on the first request after inactivity. Once awake, the background simulator streams live deliveries automatically over WebSocket.
 
 ---
 
-## Key Features
+## Feature Status Checklist
 
-- **Mobile-First Live Scoreboard & Ball-by-Ball Feed:** Sticky broadcast header with live score, legal-ball overs (`OV <N>` tracker), current run rate, color-coded delivery badges (`W`, `6`, `4`, `WD`/`NB`, dot/runs), Light/Dark mode toggle, and non-blocking 1-line AI ball commentary.
-- **Sequenced WebSocket Streaming & Reconnect Replay:** Streams events over `/ws?matchId=<id>&since=<seq>` with monotonic `seq` numbers, exponential-backoff auto-reconnect, duplicate suppression, and a **Drop Net** button to demonstrate catching up missed deliveries seamlessly.
-- **Over-by-Over Predictions & Live Leaderboard:** Authenticated fans predict upcoming over run buckets (`0-5`, `6-10`, `11+`) before the over begins (locked once started), earning `10` pts for exact matches and `3` pts for adjacent buckets, with real-time leaderboard updates after every over.
-- **Rate-Limited, Moderated Fan Chat:** Real-time match chat enforcing a sliding-window limit of 5 messages per 10 seconds per user (`HTTP 429`) and pre-persistence AI moderation blocking abuse/harassment (`HTTP 422`).
-- **Grounded "Ask the Match" Q&A (Gemini AI):** Queries live database facts first (scoreboard, current striker/non-striker and bowler, top scorers, bowling economy, recent balls) and strictly answers only from that retrieved JSON context—politely refusing unrecorded or out-of-scope questions like weather forecasts or Player of the Match.
+- [x] **Live Scoreboard & Ball-by-Ball Feed:** Sticky Cricbuzz-inspired green/charcoal header (`runs/wickets`, legal-ball `overs`, `CRR`, `OV <N>` 6-slot tracker), Light/Dark mode toggle (`localStorage` persisted), and color-coded circular pills (`W`, `6`, `4`, `WD`/`NB`, dot/runs).
+- [x] **Sequenced WebSocket Replay:** `/ws?matchId=<id>&since=<seq>` with monotonic `seq`, register-before-query replay, exponential-backoff reconnect, duplicate suppression, and a **Drop Net** button to test reconnect catch-up live.
+- [x] **Over-by-Over Predictions & Leaderboard:** Authenticated `0-5` / `6-10` / `11+` over predictions locked once an over starts (`409` on late/duplicate picks), with automatic `10` / `3` / `0` scoring and real-time WebSocket leaderboard broadcasts.
+- [x] **Rate-Limited & Moderated Fan Chat:** Live chat enforcing 5 messages per 10 seconds per user (`HTTP 429`) and pre-persistence AI moderation blocking abuse/harassment (`HTTP 422`).
+- [x] **Non-Blocking AI Commentary:** Background `asyncio.Task` generates 1-line ball commentary from ball JSON and broadcasts `"type": "commentary_update"` without blocking live delivery feeds.
+- [x] **Grounded "Ask the Match" Q&A:** Retrieves exact DB facts (scoreboard, current batters on crease, current bowler, top scorers, economy, recent balls) and answers solely from that JSON context, politely refusing unrecorded questions (e.g., weather forecast or Player of the Match).
+- [x] **Automated Test & Load Verification:** Pytest contract tests, 12-client disconnect/replay & 55-client fan-out tests (`< 1s`), and AI chat/moderation unit tests.
+
+---
+
+## Demo Logins & Roles
+
+- **Fan Account (Live Demo & Local):** Open **Sign In → Sign Up** in the UI (or call `POST /api/auth/signup`) to create a fan account immediately. All sign-ups receive the `fan` role for predictions and fan chat.
+- **Admin Account (Local Development):** On startup, the backend seeds one `admin` user from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in [`backend/.env.example`](./backend/.env.example) (local placeholders: `admin@krikbuzz.local` / `admin1234`), which unlocks the **Simulate Next Ball** control in the header and `POST /api/matches/{id}/simulate`. *(Production admin credentials are set via Render environment variables and are never committed.)*
 
 ---
 
 ## Architecture & Folder Structure
 
+See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full system diagram, ER schema, API/WebSocket contract table, and engineering trade-offs.
+
 ```text
 KRICKBUZZ/
 ├── .gitignore
+├── ARCHITECTURE.md                # System diagrams, DB schema & engineering trade-offs
 ├── README.md
 ├── backend/
-│   ├── .env.example               # Backend environment template (no secrets)
+│   ├── .env.example               # Backend environment template (placeholders only)
 │   ├── conftest.py                # Pytest anyio asyncio backend configuration
-│   ├── pytest.ini                 # Pytest discovery & pythonpath config
-│   ├── requirements.txt           # Python dependencies
+│   ├── pytest.ini
+│   ├── requirements.txt
 │   ├── scripts/
 │   │   └── load_replay_test.py    # 10+ client disconnect/reconnect replay test
 │   ├── app/
@@ -101,6 +114,8 @@ KRICKBUZZ/
 
 ### 1. Backend (FastAPI — Port `8000`)
 
+Copy [`backend/.env.example`](./backend/.env.example) to `backend/.env` (leave `GEMINI_API_KEY` empty to use the built-in local fallback mode):
+
 ```bash
 cd backend
 python -m venv .venv
@@ -108,42 +123,17 @@ python -m venv .venv
 # macOS/Linux:        source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-```
-
-Review `backend/.env` and customize values as needed (leave `GEMINI_API_KEY` blank to run with the built-in local fallback mode):
-
-```env
-DATABASE_URL=sqlite:///./krikbuzz.db
-JWT_SECRET=change-me-to-a-long-random-secret
-ADMIN_EMAIL=admin@krikbuzz.local
-ADMIN_PASSWORD=your-admin-password
-GEMINI_API_KEY=
-```
-
-Start the API server:
-
-```bash
 uvicorn app.main:app --reload --port 8000
 ```
 
 ### 2. Frontend (Next.js — Port `3000`)
 
+Copy [`frontend/.env.example`](./frontend/.env.example) to `frontend/.env.local` and ensure `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` point to your backend:
+
 ```bash
 cd frontend
 npm install
 cp .env.example .env.local
-```
-
-Ensure `frontend/.env.local` points to your local backend:
-
-```env
-NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
-NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000
-```
-
-Start the Next.js dev server:
-
-```bash
 npm run dev
 ```
 
@@ -165,3 +155,10 @@ npm run typecheck
 npm run lint
 npm run build
 ```
+
+---
+
+## AI Usage Log
+
+- **Google Antigravity IDE (Gemini):** Used iteratively across Phases 1–4 to scaffold the FastAPI + SQLAlchemy backend, design the sequenced WebSocket `MatchHub` and 55-client replay tests, build the mobile-first Next.js + Tailwind CSS UI (including the Cricbuzz-inspired theme, Light/Dark mode toggle, and `OV` tracker), diagnose React modal focus/pytest `anyio` issues, and draft `ARCHITECTURE.md` and `README.md`.
+- **Gemini API (`gemini-2.5-flash`):** Integrated at runtime (with deterministic local fallbacks when `GEMINI_API_KEY` is unset) for fan chat moderation, non-blocking 1-line ball commentary, and grounded "Ask the Match" Q&A.
