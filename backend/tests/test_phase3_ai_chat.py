@@ -118,7 +118,8 @@ def test_ask_the_match_grounded_and_refuses_unanswerable(client: TestClient) -> 
     assert empty_ask.status_code == 200
     assert "cannot answer" in empty_ask.json()["answer"].lower()
 
-    # Bowl 2 deterministic balls: Kohli hits 6, Starc takes a wicket
+    # Bowl 3 deterministic balls:
+    # 1) Kohli hits 6, 2) Sharma hits 1, 3) Sharma is out off Starc (Kohli remains on crease as not-out batter)
     r1 = client.post(
         "/api/matches/demo/simulate",
         headers=admin_headers,
@@ -137,6 +138,20 @@ def test_ask_the_match_grounded_and_refuses_unanswerable(client: TestClient) -> 
         "/api/matches/demo/simulate",
         headers=admin_headers,
         json={
+            "runs_off_bat": 1,
+            "extras": 0,
+            "is_legal": True,
+            "is_wicket": False,
+            "batsman": "S. Gill",
+            "bowler": "M. Starc",
+        },
+    )
+    assert r2.status_code == 200
+
+    r3 = client.post(
+        "/api/matches/demo/simulate",
+        headers=admin_headers,
+        json={
             "runs_off_bat": 0,
             "extras": 0,
             "is_legal": True,
@@ -145,7 +160,25 @@ def test_ask_the_match_grounded_and_refuses_unanswerable(client: TestClient) -> 
             "bowler": "M. Starc",
         },
     )
-    assert r2.status_code == 200
+    assert r3.status_code == 200
+
+    # Current batters & bowler questions reflect exact DB crease/bowler facts
+    batting_resp = client.post(
+        "/api/matches/demo/ask",
+        json={"question": "who is batting now ?"},
+    )
+    assert batting_resp.status_code == 200
+    batting_ans = batting_resp.json()["answer"]
+    assert "S. Gill" in batting_ans
+    assert "V. Kohli" in batting_ans
+    assert "R. Sharma" not in batting_ans
+
+    bowling_resp = client.post(
+        "/api/matches/demo/ask",
+        json={"question": "Who is bowling now?"},
+    )
+    assert bowling_resp.status_code == 200
+    assert "M. Starc" in bowling_resp.json()["answer"]
 
     # Answerable questions reflect exact DB facts
     scorer_resp = client.post(
@@ -167,6 +200,7 @@ def test_ask_the_match_grounded_and_refuses_unanswerable(client: TestClient) -> 
     # Unanswerable external/future questions must be politely refused
     for bad_question in (
         "What is the weather forecast at the stadium tomorrow?",
+        "Who won Player of the Match?",
         "What is V. Kohli's career ODI batting average?",
     ):
         refusal_resp = client.post(

@@ -153,6 +153,9 @@ async def generate_ball_commentary(ball_data: dict[str, Any]) -> str:
 def _fallback_answer_question(question: str, facts: dict[str, Any]) -> str:
     q = question.lower()
     match = facts["match"]
+    current_batting = facts.get("current_batting") or {}
+    on_crease = current_batting.get("on_crease") or []
+    current_bowler = facts.get("current_bowler")
     top_scorer = facts.get("top_scorer")
     top_bowler = facts.get("highest_wicket_taker")
     bowlers = facts.get("bowlers") or []
@@ -170,6 +173,10 @@ def _fallback_answer_question(question: str, facts: dict[str, Any]) -> str:
         "pitch report",
         "toss",
         "captain",
+        "player of the match",
+        "man of the match",
+        "potm",
+        "motm",
         "world cup",
         "career",
         "odi",
@@ -204,7 +211,49 @@ def _fallback_answer_question(question: str, facts: dict[str, Any]) -> str:
             f"(conceding {top_bowler['runs_conceded']} runs, economy {top_bowler['economy']})."
         )
 
-    if "economy" in q or "bowler" in q:
+    if any(
+        kw in q
+        for kw in (
+            "who is batting",
+            "who's batting",
+            "batting now",
+            "currently batting",
+            "current batter",
+            "current batsman",
+            "on strike",
+            "on the crease",
+            "at the crease",
+            "striker",
+            "non-striker",
+        )
+    ):
+        if not on_crease:
+            return _REFUSAL_ANSWER
+        parts = [
+            f"{b['batsman']} ({b['role']}, {b['runs']} runs off {b['balls_faced']} balls)"
+            for b in on_crease
+        ]
+        return f"Currently batting: {' and '.join(parts)}."
+
+    if any(
+        kw in q
+        for kw in (
+            "who is bowling",
+            "who's bowling",
+            "bowling now",
+            "currently bowling",
+            "current bowler",
+        )
+    ):
+        if not current_bowler:
+            return _REFUSAL_ANSWER
+        return (
+            f"Currently bowling: {current_bowler['bowler']} "
+            f"({current_bowler['wickets']} wickets for {current_bowler['runs_conceded']} runs "
+            f"in {current_bowler['overs']} overs, economy {current_bowler['economy']})."
+        )
+
+    if "economy" in q or "bowler" in q or "bowling" in q:
         if not bowlers:
             return _REFUSAL_ANSWER
         summary = "; ".join(
@@ -212,6 +261,16 @@ def _fallback_answer_question(question: str, facts: dict[str, Any]) -> str:
             for b in bowlers[:3]
         )
         return f"Current bowling figures: {summary}."
+
+    if any(kw in q for kw in ("batting", "batsman", "batter")):
+        if not on_crease and not top_scorer:
+            return _REFUSAL_ANSWER
+        if on_crease:
+            parts = [
+                f"{b['batsman']} ({b['role']}, {b['runs']} runs off {b['balls_faced']} balls)"
+                for b in on_crease
+            ]
+            return f"Currently batting: {' and '.join(parts)}."
 
     if any(kw in q for kw in ("last ball", "recent ball", "latest ball", "last over")):
         if not recent_balls:
@@ -251,11 +310,13 @@ async def answer_match_question(question: str, facts: dict[str, Any]) -> str:
     raw = await _call_gemini(
         system_prompt=(
             "You are a grounded cricket match Q&A assistant. Answer the user's question "
-            "SOLELY using the exact JSON match facts provided. Never invent, estimate, "
-            "or extrapolate any numbers, player stats, or external facts. If the provided "
-            "JSON data cannot answer the question (for instance, if a requested stat has "
-            "no recorded data yet or the question asks about external/future/unrelated facts), "
-            "politely refuse by explaining that the available match data cannot answer it."
+            "SOLELY using the exact JSON match facts provided (including current_batting, "
+            "current_bowler, match scoreboard, top_batsmen, bowlers, and recent_balls). "
+            "Never invent, estimate, or extrapolate any numbers, player stats, or external "
+            "facts. If the provided JSON data cannot answer the question (for example, "
+            "'Player of the Match', weather forecast, career stats, or any stat with no "
+            "recorded data yet), politely refuse by explaining that the available match "
+            "data cannot answer it."
         ),
         user_prompt=f"Match Facts JSON:\n{json.dumps(facts)}\n\nQuestion: {question}",
         json_output=False,
